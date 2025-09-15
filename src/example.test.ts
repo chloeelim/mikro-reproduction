@@ -1,31 +1,30 @@
-import { Entity, MikroORM, PrimaryKey, Property } from '@mikro-orm/sqlite';
+import { Entity, MikroORM, PrimaryKey, Property } from "@mikro-orm/sqlite";
 
 @Entity()
 class User {
-
   @PrimaryKey()
-  id!: number;
+  id: number;
 
-  @Property()
+  @Property({ type: "string" })
   name: string;
 
-  @Property({ unique: true })
-  email: string;
+  @Property({ type: "string", nullable: true })
+  email: string | null = null;
 
-  constructor(name: string, email: string) {
+  constructor(id: number, name: string, email: string) {
+    this.id = id;
     this.name = name;
     this.email = email;
   }
-
 }
 
 let orm: MikroORM;
 
 beforeAll(async () => {
   orm = await MikroORM.init({
-    dbName: ':memory:',
+    dbName: ":memory:",
     entities: [User],
-    debug: ['query', 'query-params'],
+    debug: ["query", "query-params"],
     allowGlobalContext: true, // only for testing
   });
   await orm.schema.refreshDatabase();
@@ -35,17 +34,44 @@ afterAll(async () => {
   await orm.close(true);
 });
 
-test('basic CRUD example', async () => {
-  orm.em.create(User, { name: 'Foo', email: 'foo' });
+test("partial loading with nullable property (not null)", async () => {
+  // create user with nullable email
+  const user = orm.em.create(User, {
+    id: 1,
+    name: "Tom",
+    email: "tom@email.com",
+  });
   await orm.em.flush();
   orm.em.clear();
 
-  const user = await orm.em.findOneOrFail(User, { email: 'foo' });
-  expect(user.name).toBe('Foo');
-  user.name = 'Bar';
-  orm.em.remove(user);
-  await orm.em.flush();
+  // --- Q1: partial load only id ---
+  const q1 = await orm.em.findOneOrFail(User, { id: 1 }, { fields: ["id"] });
+  expect(q1.id).toBe(1);
+  expect((q1 as any).name).toBe(undefined); // demonstrating that name is not loaded by q1
+  expect((q1 as any).email).toBe(undefined); // demonstrating that email is not loaded by q1
 
-  const count = await orm.em.count(User, { email: 'foo' });
-  expect(count).toBe(0);
+  // --- Q2: full load ---
+  const q2 = await orm.em.findOneOrFail(User, { id: 1 });
+  expect(q2.id).toBe(1);
+  expect(q2.name).toBe("Tom"); // demonstrating that name is loaded by q2
+  expect(q2.email).toBe("tom@email.com"); // demonstrating that email is properly loaded if not null
+});
+
+test("partial loading with nullable property (when null)", async () => {
+  // create user with nullable email
+  const user = orm.em.create(User, { id: 1, name: "John", email: null });
+  await orm.em.flush();
+  orm.em.clear();
+
+  // --- Q1: partial load only id ---
+  const q1 = await orm.em.findOneOrFail(User, { id: 1 }, { fields: ["id"] });
+  expect(q1.id).toBe(1);
+  expect((q1 as any).name).toBe(undefined); // demonstrating that name is not loaded by q1
+  expect((q1 as any).email).toBe(undefined); // demonstrating that email is not loaded by q1
+
+  // --- Q2: full load ---
+  const q2 = await orm.em.findOneOrFail(User, { id: 1 });
+  expect(q2.id).toBe(1);
+  expect(q2.name).toBe("John"); // demonstrating that name is loaded by q2
+  expect(q2.email).toBeNull(); // fails: email should be auto-merged with name by q2
 });
